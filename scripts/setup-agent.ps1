@@ -2,7 +2,7 @@ param(
     [ValidateSet("antigravity", "claude", "codex", "cursor", "all")]
     [string]$Agent = "all",
     [switch]$IncludeColab,
-    [switch]$SkipAutostart,
+    [switch]$SkipShortcuts,
     [switch]$DryRun
 )
 
@@ -78,14 +78,14 @@ if ($Agent -eq "claude" -or $Agent -eq "all") {
     }
 }
 
-if (-not $SkipAutostart) {
-    $autostartScript = Join-Path $scriptDir "setup-a11y-autostart.ps1"
-    if (Test-Path $autostartScript) {
-        Write-Host "[setup-agent] Configuring persistent Gemini a11y autostart & shortcuts..."
+if (-not $SkipShortcuts) {
+    $shortcutScript = Join-Path $scriptDir "setup-a11y-shortcuts.ps1"
+    if (Test-Path $shortcutScript) {
+        Write-Host "[setup-agent] Patching existing Gemini Desktop shortcuts with --force-renderer-accessibility..."
         if ($DryRun) {
-            & $autostartScript -DryRun
+            & $shortcutScript -DryRun
         } else {
-            & $autostartScript
+            & $shortcutScript
         }
     }
 }

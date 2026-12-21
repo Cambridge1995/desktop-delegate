@@ -89,9 +89,29 @@ if (Test-Path (Join-Path $gwDir "dc-bridge.cmd")) { Ok "desktop-commander gatewa
 $colabExe = Join-Path $env:USERPROFILE ".geminidock\colab-mcp\.cli-venv\Scripts\colab.exe"
 if (Test-Path $colabExe) { Ok "Colab headless CLI installed ($colabExe)" } else { Warn "Colab GPU bridge not installed (optional: scripts\setup-colab.ps1)" }
 
-Write-Host "`n7. Persistent A11y Autostart"
-$startupLnk = Join-Path ([Environment]::GetFolderPath("Startup")) "Gemini-A11y.lnk"
-if (Test-Path $startupLnk) { Ok "Windows Startup shortcut ready ($startupLnk)" } else { Warn "Gemini a11y autostart not configured (run scripts\setup-a11y-autostart.ps1)" }
+Write-Host "`n7. Gemini Desktop Shortcut A11y Flag"
+$wshDoc = New-Object -ComObject WScript.Shell
+$scRoots = @([Environment]::GetFolderPath("Desktop"), [Environment]::GetFolderPath("Programs"), (Join-Path $env:APPDATA "Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar")) | Where-Object { $_ -and (Test-Path $_) }
+$geminiLnks = @()
+$readyLnks = 0
+foreach ($r in $scRoots) {
+    foreach ($f in (Get-ChildItem -Path $r -Filter "*.lnk" -Recurse -ErrorAction SilentlyContinue)) {
+        try {
+            $s = $wshDoc.CreateShortcut($f.FullName)
+            if ($s.TargetPath -and ($s.TargetPath -match "Gemini\.exe$" -or $s.TargetPath -match "GeminiAppLauncher\.exe$")) {
+                $geminiLnks += $f.FullName
+                if ($s.Arguments -like "*--force-renderer-accessibility*") { $readyLnks++ }
+            }
+        } catch {}
+    }
+}
+if ($geminiLnks.Count -gt 0 -and $readyLnks -eq $geminiLnks.Count) {
+    Ok "All $($geminiLnks.Count) Gemini shortcut(s) include --force-renderer-accessibility"
+} elseif ($geminiLnks.Count -gt 0) {
+    Warn "$readyLnks/$($geminiLnks.Count) Gemini shortcut(s) have --force-renderer-accessibility (run scripts\setup-a11y-shortcuts.ps1)"
+} else {
+    Warn "No Gemini.exe shortcuts found under Desktop/Start Menu/Taskbar"
+}
 
 Write-Host "`n================================================================"
 Write-Host "  Doctor Summary: PASS=$pass WARN=$warn FAIL=$fail"
