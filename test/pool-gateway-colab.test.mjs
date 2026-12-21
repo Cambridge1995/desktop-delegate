@@ -7,6 +7,7 @@ import { StateStore } from "../dist/state-store.js";
 import { hasDoneSentinel, buildHandoffPrompt } from "../dist/project-discovery.js";
 import { sanitizeToolList, ALLOWED_TOOLS } from "../gateway/dc-nohint.mjs";
 import { validateAccelerator, buildColabRunArgs } from "../dist/colab-bridge.js";
+import { LocalCore } from "../dist/core.js";
 
 test("StateStore ConversationPool isolates projects, reaps dead PIDs, and handles dirty slots", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gd-pool-"));
@@ -150,4 +151,88 @@ test("colab-bridge validates accelerators strictly and builds CLI args", () => {
 
   const args = buildColabRunArgs({ scriptPath: "train.py", gpu: "l4", highMem: true, keep: false });
   assert.deepEqual(args, ["run", "--gpu", "L4", "--high-mem", "train.py"]);
+});
+
+test("LocalCore recovers from mid-task screen jump and dropped folder mount before continuation resend", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gd-recover-"));
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "gd-state-"));
+  const calls = [];
+  let pollTick = 0;
+  let sendCount = 0;
+  let currentConvId = "conv_target_1";
+  let manifestPathRef = null;
+
+  const mockBridge = {
+    async call(cmd, params = {}) {
+      calls.push({ cmd, params });
+      if (cmd === "new_chat") return { triggered: true };
+      if (cmd === "status") return { conv_id: currentConvId };
+      if (cmd === "select_conversation") {
+        currentConvId = params.conv_id;
+        return { conv_id: currentConvId };
+      }
+      if (cmd === "ensure_task_mode") return { mode: "task" };
+      if (cmd === "mount_folder") return { mounted: true, path: params.path };
+      if (cmd === "set_model") return { model: "Carbon", thinking_level: "default_task_mode" };
+      if (cmd === "confirm_tool_card") return { clicked: true, button_name: "允许" };
+      if (cmd === "send_prompt") {
+        sendCount++;
+        const m = String(params.prompt || "").match(/`([^`]+\.md)`/);
+        if (m) manifestPathRef = path.resolve(tmp, m[1]);
+        if (sendCount === 2 && manifestPathRef) {
+          fs.mkdirSync(path.dirname(manifestPathRef), { recursive: true });
+          fs.writeFileSync(manifestPathRef, "All done.\nDONE\n", "utf8");
+        }
+        return { sent: true, conv_id: "conv_target_1" };
+      }
+      if (cmd === "poll_reply") {
+        pollTick++;
+        // Before first send
+        if (sendCount === 0) {
+          return { conv_id: null, mounted_folder: path.basename(tmp), is_generating: false, confirmation_pending: false, has_copy_button: false, reply_count: 0, reply_id: null, text: "" };
+        }
+        // Turn 1: simulate screen jump to wrong conv_id, dropped folder mount (null), and confirmation card!
+        if (sendCount === 1) {
+          currentConvId = "conv_jumped_away";
+          if (pollTick === 2) {
+            return { conv_id: "conv_target_1", mounted_folder: null, is_generating: false, confirmation_pending: true, has_copy_button: false, reply_count: 1, reply_id: "r1", text: "partial" };
+          }
+          return { conv_id: "conv_target_1", mounted_folder: path.basename(tmp), is_generating: false, confirmation_pending: false, has_copy_button: true, reply_count: 1, reply_id: "r1", text: "partial" };
+        }
+        // Turn 2: after auto-continuation, manifest has DONE
+        return { conv_id: "conv_target_1", mounted_folder: path.basename(tmp), is_generating: false, confirmation_pending: false, has_copy_button: true, reply_count: 2, reply_id: "r2", text: "finished" };
+      }
+      return {};
+    },
+    async close() {},
+  };
+
+  try {
+    const core = new LocalCore({
+      bridge: mockBridge,
+      store: new StateStore({ stateDir }),
+      pollIntervalMs: 10,
+      softTimeoutMs: 10_000,
+    });
+    const outcome = await core.ask({
+      workspace: tmp,
+      prompt: "Implement feature X",
+      use_manifest: true,
+      new_chat: true,
+    });
+
+    assert.equal(outcome.status, "completed");
+    assert.equal(outcome.result.auto_confirmations, 1);
+    assert.equal(outcome.result.auto_continues, 1);
+    assert.equal(outcome.result.manifest_has_done, true);
+
+    // Must have re-selected conv_target_1 after jump AND re-mounted folder before continuation resend
+    const selectCalls = calls.filter((c) => c.cmd === "select_conversation");
+    assert.ok(selectCalls.some((c) => c.params.conv_id === "conv_target_1"), "Must re-select target conversation after screen jump");
+    const mountCalls = calls.filter((c) => c.cmd === "mount_folder");
+    assert.ok(mountCalls.length >= 3, `Expected >=3 mount_folder calls (initial + mid-turn recovery + pre-resend guard), got ${mountCalls.length}`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
 });

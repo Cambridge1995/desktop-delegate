@@ -1023,6 +1023,12 @@ namespace GeminiDock.UiaWorker
             bool alreadySelected = !string.IsNullOrEmpty(Cfg.FolderChipButton.SelectedClass) &&
                                    chipCls.IndexOf(Cfg.FolderChipButton.SelectedClass, StringComparison.OrdinalIgnoreCase) >= 0;
 
+            // If Gemini refreshed/disconnected and lost has-selection, invalidate cached path immediately
+            if (!alreadySelected)
+            {
+                LastMountedExactPath = null;
+            }
+
             if (alreadySelected &&
                 chipName.Equals(baseName, StringComparison.OrdinalIgnoreCase) &&
                 (string.IsNullOrEmpty(LastMountedExactPath) ||
@@ -1063,16 +1069,54 @@ namespace GeminiDock.UiaWorker
                         if (item.TryGetCurrentPattern(SelectionItemPattern.Pattern, out spObj))
                             ((SelectionItemPattern)spObj).Select();
                     }
-                    Thread.Sleep(600);
-                    LastMountedExactPath = fullPath;
-                    WriteResponse(id, true, new Dictionary<string, object> {
-                        { "mounted", true },
-                        { "already_mounted", false },
-                        { "method", "recent_list_fast_path" },
-                        { "folder_name", baseName },
-                        { "path", fullPath }
-                    });
-                    return;
+
+                    // Verify folder-chip actually transitioned to has-selection + baseName (handles silent disconnect)
+                    bool fastVerified = false;
+                    for (int t = 0; t < 12; t++)
+                    {
+                        Thread.Sleep(250);
+                        var chipCheck = FindFirstByRule(ctx.RootWebArea, Cfg.FolderChipButton);
+                        if (chipCheck != null)
+                        {
+                            string c = chipCheck.Current.ClassName ?? "";
+                            string n = chipCheck.Current.Name ?? "";
+                            if (c.IndexOf(Cfg.FolderChipButton.SelectedClass, StringComparison.OrdinalIgnoreCase) >= 0 &&
+                                n.Equals(baseName, StringComparison.OrdinalIgnoreCase))
+                            {
+                                fastVerified = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (fastVerified)
+                    {
+                        LastMountedExactPath = fullPath;
+                        WriteResponse(id, true, new Dictionary<string, object> {
+                            { "mounted", true },
+                            { "already_mounted", false },
+                            { "method", "recent_list_fast_path" },
+                            { "folder_name", baseName },
+                            { "path", fullPath }
+                        });
+                        return;
+                    }
+                    // If recent-list click did not stick (e.g. stale disconnect), fall through to #32770 re-mount!
+                    try
+                    {
+                        var chipRe = FindFirstByRule(ctx.RootWebArea, Cfg.FolderChipButton);
+                        if (chipRe != null)
+                        {
+                            var epRe = (ExpandCollapsePattern)chipRe.GetCurrentPattern(ExpandCollapsePattern.Pattern);
+                            if (epRe.Current.ExpandCollapseState != ExpandCollapseState.Expanded)
+                            {
+                                epRe.Expand();
+                                Thread.Sleep(450);
+                            }
+                        }
+                    }
+                    catch { }
+                    break;
                 }
             }
 
@@ -1450,6 +1494,18 @@ namespace GeminiDock.UiaWorker
             var confirmBtn = Cfg.ConfirmAllowButton != null ? FindFirstByRule(ctx.RootWebArea, Cfg.ConfirmAllowButton) : null;
             bool confirmationPending = confirmBtn != null && confirmBtn.Current.IsEnabled;
 
+            string mountedFolder = null;
+            var chip = FindFirstByRule(ctx.RootWebArea, Cfg.FolderChipButton);
+            if (chip != null)
+            {
+                string chipCls = chip.Current.ClassName ?? "";
+                if (!string.IsNullOrEmpty(Cfg.FolderChipButton.SelectedClass) &&
+                    chipCls.IndexOf(Cfg.FolderChipButton.SelectedClass, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    mountedFolder = chip.Current.Name;
+                }
+            }
+
             var containers = FindAllByRule(ctx.RootWebArea, Cfg.ResponseContainer);
             string replyId = null;
             string replyText = "";
@@ -1463,6 +1519,7 @@ namespace GeminiDock.UiaWorker
 
             WriteResponse(id, true, new Dictionary<string, object> {
                 { "conv_id", GetCurrentConvId(ctx.RootWebArea) },
+                { "mounted_folder", mountedFolder },
                 { "is_generating", isGenerating },
                 { "confirmation_pending", confirmationPending },
                 { "has_copy_button", hasCopyBtn },

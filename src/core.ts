@@ -70,6 +70,7 @@ export interface GeminiDockCore {
 
 interface WorkerPollReply {
   conv_id: string | null;
+  mounted_folder?: string | null;
   is_generating: boolean;
   confirmation_pending: boolean;
   has_copy_button: boolean;
@@ -352,12 +353,8 @@ export class LocalCore implements GeminiDockCore {
           }
         }
 
-        // 2. Enforce Task Mode -> Mount Project -> Lock Carbon Max
-        await this.bridge.call("ensure_task_mode");
-        await this.bridge.call("mount_folder", { path: project.resolvedMountPath });
-        const modelRes = await this.bridge.call<{ model?: string; thinking_level?: string }>("set_model", {
-          model: targetModel,
-        });
+        // 2. Enforce Task Mode -> Mount Project -> Lock Carbon Max (with auto-verify)
+        const modelRes = await this.ensureReadyForSend(activeConvId, project.resolvedMountPath, targetModel);
 
         const finalPrompt =
           useManifest && manifestPath
@@ -374,7 +371,7 @@ export class LocalCore implements GeminiDockCore {
         });
         if (sent.conv_id) activeConvId = sent.conv_id;
 
-        // 4. Poll until generation finishes, auto-confirming tool cards & running DONE continuation loop
+        // 4. Poll until generation finishes, auto-confirming tool cards, recovering dropped mounts & running DONE loop
         const maxWaitMs = 15 * 60 * 1000;
         const startTs = Date.now();
         let autoConfirmations = 0;
@@ -382,9 +379,16 @@ export class LocalCore implements GeminiDockCore {
         let stagnantContinues = 0;
         let lastManifestSize = -1;
 
-        let latest = await this.waitForOneTurn(before, startTs, maxWaitMs, autoConfirm, () => {
-          autoConfirmations++;
-        });
+        let latest = await this.waitForOneTurn(
+          before,
+          startTs,
+          maxWaitMs,
+          autoConfirm,
+          project.resolvedMountPath,
+          () => {
+            autoConfirmations++;
+          },
+        );
         if (latest.conv_id) activeConvId = latest.conv_id;
 
         // DONE sentinel continuation loop when delivery manifest is enabled
@@ -403,14 +407,24 @@ export class LocalCore implements GeminiDockCore {
           }
 
           autoContinues++;
-          const contBefore = latest;
+          // Critical recovery guard: before every continuation/resend, verify conversation didn't jump
+          // and folder mount didn't drop due to Gemini UI refresh/screen jump!
+          await this.ensureReadyForSend(activeConvId, project.resolvedMountPath, targetModel);
+          const contBefore = await this.bridge.call<WorkerPollReply>("poll_reply");
           await this.bridge.call("send_prompt", {
             prompt: "请继续完成剩余任务，并将完整结果写入约定的交付清单文件，全部完成后在文件最后一行单独写 DONE。",
             allow_overwrite_draft: false,
           });
-          latest = await this.waitForOneTurn(contBefore, startTs, maxWaitMs, autoConfirm, () => {
-            autoConfirmations++;
-          });
+          latest = await this.waitForOneTurn(
+            contBefore,
+            startTs,
+            maxWaitMs,
+            autoConfirm,
+            project.resolvedMountPath,
+            () => {
+              autoConfirmations++;
+            },
+          );
           if (latest.conv_id) activeConvId = latest.conv_id;
         }
 
@@ -506,22 +520,63 @@ export class LocalCore implements GeminiDockCore {
     return await this.queue.patient<AskResult>(taskId, effectiveWaitMs);
   }
 
+  /**
+   * Pre-send integrity guard: recovers from Gemini Desktop UI refreshes/screen jumps by
+   * re-selecting the conversation (if drifted), enforcing Task Mode, re-verifying & re-mounting
+   * the target folder, and locking the Carbon model before any initial send or resend.
+   */
+  private async ensureReadyForSend(
+    expectedConvId: string | null,
+    mountPath: string,
+    targetModel: string,
+  ): Promise<{ model?: string; thinking_level?: string }> {
+    if (expectedConvId) {
+      const cur = await this.bridge.call<{ conv_id?: string | null }>("status");
+      if (cur.conv_id !== expectedConvId) {
+        await this.bridge.call("select_conversation", { conv_id: expectedConvId });
+      }
+    }
+    await this.bridge.call("ensure_task_mode");
+    const mountRes = await this.bridge.call<{ mounted?: boolean }>("mount_folder", { path: mountPath });
+    if (mountRes.mounted === false) {
+      // Retry once if the first mount attempt raced with a UI refresh
+      await sleep(500);
+      await this.bridge.call("mount_folder", { path: mountPath });
+    }
+    return await this.bridge.call<{ model?: string; thinking_level?: string }>("set_model", {
+      model: targetModel,
+    });
+  }
+
   private async waitForOneTurn(
     baseline: WorkerPollReply,
     startTs: number,
     maxWaitMs: number,
     autoConfirm: boolean,
+    mountPath: string,
     onConfirmed: () => void,
   ): Promise<WorkerPollReply> {
     let seenGenerating = false;
     let lastText = "";
     let stableTicks = 0;
     let latest = baseline;
+    let reconnectAttempts = 0;
     const turnStart = Date.now();
 
     while (Date.now() - startTs < maxWaitMs) {
       await sleep(this.pollIntervalMs);
       latest = await this.bridge.call<WorkerPollReply>("poll_reply");
+
+      // Mid-turn disconnect recovery: if folder-chip lost mount while idle/stalled, re-mount automatically
+      if (!latest.is_generating && latest.mounted_folder === null && reconnectAttempts < 2) {
+        reconnectAttempts++;
+        try {
+          await this.bridge.call("ensure_task_mode");
+          await this.bridge.call("mount_folder", { path: mountPath });
+        } catch {
+          // Best-effort mid-turn recovery; pre-send guard will also verify before next resend
+        }
+      }
 
       if (autoConfirm && latest.confirmation_pending) {
         const confRes = await this.bridge.call<{ clicked?: boolean }>("confirm_tool_card");

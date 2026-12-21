@@ -106,7 +106,22 @@
   "confirmation": {
     "allowButton": {
       "controlType": "Button",
-      "nameExact": ["运行", "允许", "允许一次", "确认", "Run", "Allow", "Allow once", "Approve"]
+      "nameExact": [
+        "运行",
+        "允许",
+        "允许一次",
+        "始终允许",
+        "允许访问",
+        "重新连接",
+        "确认",
+        "Run",
+        "Allow",
+        "Allow once",
+        "Always allow",
+        "Allow access",
+        "Reconnect",
+        "Approve"
+      ]
     }
   },
   "reply": {
