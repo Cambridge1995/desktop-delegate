@@ -2,6 +2,7 @@ param(
     [ValidateSet("antigravity", "claude", "codex", "cursor", "all")]
     [string]$Agent = "all",
     [switch]$IncludeColab,
+    [switch]$SkipAutostart,
     [switch]$DryRun
 )
 
@@ -74,6 +75,18 @@ if ($Agent -eq "claude" -or $Agent -eq "all") {
         }
     } else {
         Write-Host "[setup-agent] Skipping Claude Code (claude CLI not found)"
+    }
+}
+
+if (-not $SkipAutostart) {
+    $autostartScript = Join-Path $scriptDir "setup-a11y-autostart.ps1"
+    if (Test-Path $autostartScript) {
+        Write-Host "[setup-agent] Configuring persistent Gemini a11y autostart & shortcuts..."
+        if ($DryRun) {
+            & $autostartScript -DryRun
+        } else {
+            & $autostartScript
+        }
     }
 }
 

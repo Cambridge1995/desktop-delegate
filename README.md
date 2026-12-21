@@ -56,14 +56,18 @@ scripts\start-gemini-a11y.cmd
 
 > **重要**：请务必在**普通用户权限**下启动 `Gemini.exe`。若以管理员权限启动，Windows UIPI 会拦截普通权限进程访问 UIA 树（`gemini_status` 会返回 `ELEVATED_PRIVILEGE_MISMATCH`）。
 
-### 3. 一键接入宿主 Agent 并运行体检
+### 3. 一键接入宿主 Agent 并配置无障碍开机自启
 
 ```powershell
-# 自动幂等接入 Antigravity / Cursor / Claude Code（自动备份 .bak）并安装 Skill
+# 自动幂等接入 Antigravity / Cursor / Claude Code（自动备份 .bak）、安装 Skill，
+# 并自动配置 Gemini 桌面端 --force-renderer-accessibility 开机自启与现有快捷方式（加 -SkipAutostart 可跳过）
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup-agent.ps1 -Agent all
 
 # 若同时需要 Colab 无头 GPU MCP，追加 -IncludeColab
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup-agent.ps1 -Agent antigravity -IncludeColab
+
+# 如需单独还原/移除开机自启与快捷方式修改：
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup-a11y-autostart.ps1 -Uninstall
 
 # 运行全项环境体检
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\doctor.ps1

@@ -89,6 +89,10 @@ if (Test-Path (Join-Path $gwDir "dc-bridge.cmd")) { Ok "desktop-commander gatewa
 $colabExe = Join-Path $env:USERPROFILE ".geminidock\colab-mcp\.cli-venv\Scripts\colab.exe"
 if (Test-Path $colabExe) { Ok "Colab headless CLI installed ($colabExe)" } else { Warn "Colab GPU bridge not installed (optional: scripts\setup-colab.ps1)" }
 
+Write-Host "`n7. Persistent A11y Autostart"
+$startupLnk = Join-Path ([Environment]::GetFolderPath("Startup")) "Gemini-A11y.lnk"
+if (Test-Path $startupLnk) { Ok "Windows Startup shortcut ready ($startupLnk)" } else { Warn "Gemini a11y autostart not configured (run scripts\setup-a11y-autostart.ps1)" }
+
 Write-Host "`n================================================================"
 Write-Host "  Doctor Summary: PASS=$pass WARN=$warn FAIL=$fail"
 Write-Host "================================================================"
