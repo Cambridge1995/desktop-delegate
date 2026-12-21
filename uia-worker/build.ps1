@@ -2,9 +2,7 @@ $ErrorActionPreference = "Stop"
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = Split-Path -Parent $scriptDir
-$srcFile = Join-Path $scriptDir "Program.cs"
 $outDir = Join-Path $repoRoot "bin"
-$outExe = Join-Path $outDir "UiaWorker.exe"
 
 if (-not (Test-Path $outDir)) {
     New-Item -ItemType Directory -Path $outDir | Out-Null
@@ -33,37 +31,49 @@ if (-not $csc) {
 }
 
 $wpfDir = Join-Path $fwDir "WPF"
-$refs = @(
+$commonRefs = @(
     (Join-Path $wpfDir "UIAutomationClient.dll"),
     (Join-Path $wpfDir "UIAutomationTypes.dll"),
     (Join-Path $wpfDir "WindowsBase.dll"),
     (Join-Path $fwDir "System.Web.Extensions.dll")
 )
 
-foreach ($r in $refs) {
-    if (-not (Test-Path $r)) {
-        Write-Error "Missing required Windows .NET Framework assembly: $r"
-        exit 1
+function Build-Worker($srcName, $outName, $extraRefs) {
+    $srcFile = Join-Path $scriptDir $srcName
+    $outExe = Join-Path $outDir $outName
+    $refs = @($commonRefs) + @($extraRefs)
+
+    foreach ($r in $refs) {
+        if (-not (Test-Path $r)) {
+            Write-Error "Missing required Windows .NET Framework assembly: $r"
+            exit 1
+        }
     }
+
+    $argsList = @(
+        "/nologo",
+        "/optimize+",
+        "/target:exe",
+        "/platform:anycpu",
+        "/out:$outExe"
+    )
+    foreach ($r in $refs) {
+        $argsList += "/r:$r"
+    }
+    $argsList += $srcFile
+
+    Write-Host "[uia-worker] Compiling $srcName -> bin/$outName"
+    & $csc @argsList
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "csc.exe compilation failed for $srcName with exit code $LASTEXITCODE"
+        exit $LASTEXITCODE
+    }
+    Write-Host "[uia-worker] Build succeeded: $outExe"
 }
 
-$argsList = @(
-    "/nologo",
-    "/optimize+",
-    "/target:exe",
-    "/platform:anycpu",
-    "/out:$outExe"
-)
-foreach ($r in $refs) {
-    $argsList += "/r:$r"
-}
-$argsList += $srcFile
+Build-Worker "Program.cs" "UiaWorker.exe" @()
 
-Write-Host "[uia-worker] Compiling $srcFile -> $outExe"
-& $csc @argsList
-if ($LASTEXITCODE -ne 0) {
-    Write-Error "csc.exe compilation failed with exit code $LASTEXITCODE"
-    exit $LASTEXITCODE
+$kimiSrc = Join-Path $scriptDir "KimiProgram.cs"
+if (Test-Path $kimiSrc) {
+    Build-Worker "KimiProgram.cs" "KimiUiaWorker.exe" @((Join-Path $fwDir "System.Windows.Forms.dll"))
 }
-
-Write-Host "[uia-worker] Build succeeded: $outExe"

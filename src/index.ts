@@ -5,6 +5,9 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { LocalCore, type GeminiDockCore } from "./core.js";
+import { GeminiDesktopProvider } from "./providers/gemini-provider.js";
+import { KimiDesktopProvider } from "./providers/kimi-provider.js";
+import { DelegateOrchestrator } from "./providers/registry.js";
 import { RemoteCore } from "./remote.js";
 import { ControlPlaneServer } from "./server.js";
 
@@ -63,9 +66,136 @@ async function main(): Promise<void> {
   const core = elected.core;
 
   const server = new McpServer({
-    name: "geminidock-win",
-    version: "0.2.0",
+    name: "desktop-delegate",
+    version: "0.3.0",
   });
+
+  const orchestrator = new DelegateOrchestrator();
+  orchestrator.register(new GeminiDesktopProvider({ core, uiMutex: orchestrator.uiMutex }));
+  orchestrator.register(new KimiDesktopProvider({ uiMutex: orchestrator.uiMutex }));
+
+  // =========================================================================
+  // Unified Multi-Provider Desktop Delegate Tools (Gemini, Kimi, & future
+  // Electron harnesses such as Codex, ZCode, Claude, DeepSeek, etc.)
+  // =========================================================================
+
+  server.tool(
+    "delegate_providers",
+    "List all registered desktop AI providers (e.g. gemini, kimi) and their capabilities.",
+    {},
+    async () => toToolText({ providers: orchestrator.listProviders() }),
+  );
+
+  server.tool(
+    "delegate_dispatch",
+    "Dispatch a background task to a chosen desktop AI provider ('gemini' | 'kimi' | future Electron adapters). Uses a global transient UI mutex for safe submission while allowing different desktop apps to execute concurrently.",
+    {
+      provider: z.string().min(1).describe("Target desktop provider ID: 'gemini' or 'kimi' (extensible)."),
+      workspace: z.string().min(1).describe("Absolute path to the local workspace directory to mount."),
+      prompt: z.string().min(1).describe("Task instruction for the target desktop app."),
+      task_id: z.string().optional().describe("Optional custom task ID."),
+      model: z.string().optional().describe("Optional model profile override (e.g. 'carbon_max' for Gemini)."),
+      permission_mode: z
+        .enum(["default", "manual", "auto"])
+        .optional()
+        .describe("Optional permission mode for providers that support it (e.g. Kimi Work)."),
+      new_chat: z.boolean().optional().describe("Start a fresh conversation/task."),
+      output_file: z.string().optional().describe("Optional relative path inside workspace for the Handoff result file."),
+      auto_confirm: z.boolean().optional().describe("Provider-specific tool confirmation setting."),
+      auto_restart_if_no_a11y: z
+        .boolean()
+        .optional()
+        .describe("Restart target Electron app with --force-renderer-accessibility if UIA is disabled."),
+    },
+    async (args) => toToolText(await orchestrator.dispatch(args)),
+  );
+
+  server.tool(
+    "delegate_dispatch_batch",
+    "Simultaneously dispatch different tasks to multiple desktop AI providers (e.g. Gemini + Kimi) in one call. Transient UI submission is safely serialized (~1-2s each) and then all desktop apps execute concurrently in the background.",
+    {
+      tasks: z
+        .array(
+          z.object({
+            provider: z.string().min(1).describe("Target provider ID ('gemini' | 'kimi')."),
+            workspace: z.string().min(1).describe("Absolute path to local workspace directory."),
+            prompt: z.string().min(1).describe("Task instruction."),
+            task_id: z.string().optional(),
+            model: z.string().optional(),
+            permission_mode: z.enum(["default", "manual", "auto"]).optional(),
+            new_chat: z.boolean().optional(),
+            output_file: z.string().optional(),
+            auto_confirm: z.boolean().optional(),
+            auto_restart_if_no_a11y: z.boolean().optional(),
+          }),
+        )
+        .min(1)
+        .describe("List of tasks to dispatch across one or more desktop providers."),
+    },
+    async (args) => toToolText(await orchestrator.dispatchBatch(args.tasks)),
+  );
+
+  server.tool(
+    "delegate_status",
+    "Check live status across all desktop providers, a single provider, or a specific task_id (including generation state and high-risk approval dialog detection).",
+    {
+      provider: z.string().optional().describe("Optional provider ID ('gemini' | 'kimi')."),
+      task_id: z.string().optional().describe("Optional task_id to inspect."),
+    },
+    async (args) => toToolText(await orchestrator.status(args)),
+  );
+
+  server.tool(
+    "delegate_wait",
+    "Wait for one task_id or concurrently wait for multiple task_ids across different providers (e.g. Gemini + Kimi) until completion. Immediately halts and reports needs_approval if a high-risk permission dialog appears.",
+    {
+      task_id: z.string().optional().describe("Single task_id to wait for."),
+      task_ids: z.array(z.string().min(1)).optional().describe("Multiple task_ids to wait for concurrently."),
+      provider: z.string().optional().describe("Optional explicit provider ID."),
+      timeout_seconds: z.number().int().min(5).max(1800).optional().default(300),
+      poll_interval_ms: z.number().int().min(500).max(15000).optional().default(2500),
+    },
+    async (args) => toToolText(await orchestrator.wait(args)),
+  );
+
+  server.tool(
+    "delegate_read_result",
+    "Read the lossless Markdown Handoff result or final reply for any task_id across providers.",
+    {
+      task_id: z.string().min(1).describe("Task ID returned by delegate_dispatch / delegate_dispatch_batch."),
+      provider: z.string().optional().describe("Optional explicit provider ID."),
+      workspace: z.string().optional().describe("Optional workspace path when reading from a previous session."),
+    },
+    async (args) => {
+      const res = await orchestrator.readResult(args);
+      return {
+        content: [
+          {
+            type: "text",
+            text: res.content,
+          },
+        ],
+      };
+    },
+  );
+
+  server.tool(
+    "delegate_followup",
+    "Send a follow-up prompt in the existing conversation of a previously dispatched task_id (auto-routed to the owning desktop provider).",
+    {
+      task_id: z.string().min(1).describe("Existing task_id."),
+      prompt: z.string().min(1).describe("Follow-up instruction."),
+      provider: z.string().optional().describe("Optional explicit provider ID."),
+      workspace: z.string().optional().describe("Optional workspace override."),
+      output_file: z.string().optional().describe("Optional output manifest path."),
+      auto_confirm: z.boolean().optional(),
+    },
+    async (args) => toToolText(await orchestrator.followup(args)),
+  );
+
+  // =========================================================================
+  // Legacy Gemini-specific tools (preserved for 100% backward compatibility)
+  // =========================================================================
 
   server.tool(
     "gemini_status",
@@ -185,6 +315,7 @@ async function main(): Promise<void> {
   await server.connect(transport);
 
   const shutdown = async () => {
+    await orchestrator.close();
     await elected.close();
     process.exit(0);
   };
@@ -197,7 +328,7 @@ const isMain =
   pathToFileURL(path.resolve(process.argv[1])).href.toLowerCase() === import.meta.url.toLowerCase();
 if (isMain) {
   main().catch((err) => {
-    console.error("[geminidock-win] Fatal error:", err);
+    console.error("[desktop-delegate] Fatal error:", err);
     process.exit(1);
   });
 }

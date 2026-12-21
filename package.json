@@ -1,10 +1,11 @@
 {
-  "name": "geminidock-win",
-  "version": "0.1.0",
-  "description": "Windows native UIA MCP Server bridging official Gemini Windows Desktop (Task Mode + Carbon) as a background sub-agent.",
+  "name": "desktop-delegate",
+  "version": "0.3.0",
+  "description": "Extensible Windows native UIA MCP Server delegating parallel tasks across Electron desktop AI apps (Gemini Desktop, Kimi Desktop, and future Codex/ZCode/Claude/DeepSeek harnesses).",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
+    "desktop-delegate": "dist/index.js",
     "geminidock-win": "dist/index.js",
     "geminidock": "dist/cli.js",
     "geminidock-colab": "dist/colab-bridge.js"
@@ -29,8 +30,8 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/Cambridge1995/geminidock-win.git"
+    "url": "https://github.com/Cambridge1995/desktop-delegate.git"
   },
-  "homepage": "https://github.com/Cambridge1995/geminidock-win#readme",
+  "homepage": "https://github.com/Cambridge1995/desktop-delegate#readme",
   "license": "SEE LICENSE IN LICENSE"
 }
