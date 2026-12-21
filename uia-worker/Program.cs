@@ -419,10 +419,44 @@ namespace GeminiDock.UiaWorker
                 return null;
             }
 
-            var doc = win.FindFirst(TreeScope.Descendants,
+            var docs = win.FindAll(TreeScope.Descendants,
                 new PropertyCondition(AutomationElement.AutomationIdProperty, Cfg.RootWebAreaAutomationId));
+            AutomationElement doc = null;
+            bool sawTopBarOnly = false;
+            foreach (AutomationElement candidate in docs)
+            {
+                string url = "";
+                try
+                {
+                    object vp;
+                    if (candidate.TryGetCurrentPattern(ValuePattern.Pattern, out vp))
+                    {
+                        url = ((ValuePattern)vp).Current.Value ?? "";
+                    }
+                }
+                catch { }
+
+                if (url.IndexOf("gemini.google.com", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    doc = candidate;
+                    break;
+                }
+                if (url.StartsWith("app://bundle/", StringComparison.OrdinalIgnoreCase))
+                {
+                    sawTopBarOnly = true;
+                    continue;
+                }
+                if (doc == null) doc = candidate;
+            }
+
             if (doc == null)
             {
+                if (sawTopBarOnly)
+                {
+                    errCode = "GEMINI_PAGE_NOT_LOADED";
+                    errMsg = "Gemini top_bar is visible, but main https://gemini.google.com/app WebView has not finished loading (check network/proxy or open Gemini via your Desktop shortcut).";
+                    return null;
+                }
                 // Check if UIPI blocked (only 1 child pane)
                 var children = win.FindAll(TreeScope.Children, Condition.TrueCondition);
                 if (children.Count <= 1)
