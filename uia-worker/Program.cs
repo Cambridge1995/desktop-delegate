@@ -82,6 +82,14 @@ namespace GeminiDock.UiaWorker
         static extern bool SetForegroundWindow(IntPtr hWnd);
 
         [DllImport("user32.dll")]
+        static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+        static readonly IntPtr HWND_BOTTOM = new IntPtr(1);
+        const uint SWP_NOSIZE = 0x0001;
+        const uint SWP_NOMOVE = 0x0002;
+        const uint SWP_NOACTIVATE = 0x0010;
+
+        [DllImport("user32.dll")]
         static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
         [DllImport("user32.dll")]
@@ -878,6 +886,20 @@ namespace GeminiDock.UiaWorker
                 return;
             }
 
+            // Idempotent zero-popup fast-path: in Task Mode (folder-chip present), if model is already Carbon,
+            // do NOT expand the dropdown menu (avoids bringing Gemini window forward or stealing focus).
+            string currentModel = ExtractModelNameFromButton(selBtn.Current.Name);
+            bool inTaskMode = FindFirstByRule(ctx.RootWebArea, Cfg.FolderChipButton) != null;
+            if (inTaskMode && currentModel.Equals("Carbon", StringComparison.OrdinalIgnoreCase))
+            {
+                WriteResponse(id, true, new Dictionary<string, object> {
+                    { "model", currentModel },
+                    { "thinking_level", "default_task_mode" },
+                    { "skipped", true }
+                });
+                return;
+            }
+
             object epObj;
             if (!selBtn.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out epObj))
             {
@@ -1003,8 +1025,10 @@ namespace GeminiDock.UiaWorker
 
             if (alreadySelected &&
                 chipName.Equals(baseName, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(LastMountedExactPath, fullPath, StringComparison.OrdinalIgnoreCase))
+                (string.IsNullOrEmpty(LastMountedExactPath) ||
+                 string.Equals(LastMountedExactPath, fullPath, StringComparison.OrdinalIgnoreCase)))
             {
+                LastMountedExactPath = fullPath;
                 WriteResponse(id, true, new Dictionary<string, object> {
                     { "mounted", true },
                     { "already_mounted", true },
@@ -1104,10 +1128,11 @@ namespace GeminiDock.UiaWorker
             }
             ((InvokePattern)okBtn.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
 
-            // Wait for dialog to close & restore focus
-            Thread.Sleep(600);
+            // Wait for dialog to close, push Gemini back behind active apps, & restore focus
+            Thread.Sleep(500);
             if (prevFg != IntPtr.Zero && prevFg != ctx.WindowHandle)
             {
+                SetWindowPos(ctx.WindowHandle, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 SetForegroundWindow(prevFg);
             }
 
