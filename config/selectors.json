@@ -1,0 +1,132 @@
+{
+  "version": 2,
+  "description": "Externalized Windows UIA selectors for Gemini Windows Desktop (Electron 45+). Prefer language-neutral AutomationId/ClassName matches with zh-CN/en-US fallbacks.",
+  "window": {
+    "processName": "Gemini",
+    "className": "Chrome_WidgetWin_1",
+    "titleExact": ["Gemini"],
+    "rootWebAreaAutomationId": "RootWebArea",
+    "minHealthyDescendants": 25
+  },
+  "mode": {
+    "chatButton": {
+      "controlType": "Button",
+      "classContains": ["gem-segmented-button-action"],
+      "nameExact": ["对话", "Chat"]
+    },
+    "taskButton": {
+      "controlType": "Button",
+      "classContains": ["gem-segmented-button-action"],
+      "nameExact": ["任务", "Tasks", "Task"]
+    }
+  },
+  "model": {
+    "selectorButton": {
+      "controlType": "Button",
+      "classContains": ["input-area-switch"],
+      "nameContains": ["模式选择器", "mode selector"]
+    },
+    "carbonOption": {
+      "controlType": "RadioButton",
+      "nameContains": ["Carbon"]
+    },
+    "thinkingLevelMenuItem": {
+      "controlType": "MenuItem",
+      "nameContains": ["思考等级", "Thinking level", "Thinking"]
+    },
+    "thinkingLevelHigh": {
+      "controlType": "RadioButton",
+      "nameContains": ["高 超级详尽", "High", "Max"]
+    }
+  },
+  "folder": {
+    "chipButton": {
+      "controlType": "Button",
+      "classContains": ["folder-chip"],
+      "selectedClass": "has-selection",
+      "unselectedNameExact": ["文件夹", "Folder", "Folders"]
+    },
+    "clearButton": {
+      "controlType": "Button",
+      "classContains": ["clear-folder-button"],
+      "nameContains": ["移除附加的文件夹", "Remove folder", "Remove attached folder"]
+    },
+    "recentList": {
+      "controlType": "List",
+      "classContains": ["connect-folder-list"]
+    },
+    "recentItem": {
+      "controlType": "ListItem",
+      "classContains": ["folder-menu-item"]
+    },
+    "addFolderButton": {
+      "controlType": "Button",
+      "classContains": ["add-folder-item"],
+      "nameContains": ["添加新文件夹", "Add new folder", "Add folder"]
+    },
+    "nativeDialog": {
+      "className": "#32770",
+      "titleContains": ["选择文件夹", "Select Folder"],
+      "pathEditAutomationId": "1152",
+      "confirmButtonAutomationId": "1",
+      "confirmButtonNameExact": ["选择文件夹", "Select Folder"]
+    }
+  },
+  "sidebar": {
+    "conversationLink": {
+      "controlType": "Hyperlink",
+      "classContains": ["gem-nav-list-item"]
+    }
+  },
+  "chat": {
+    "newChatLink": {
+      "controlType": "Hyperlink",
+      "classContains": ["side-nav-sparkle-button"],
+      "nameContains": ["发起新对话", "New chat"]
+    },
+    "tempChatButton": {
+      "controlType": "Button",
+      "nameContains": ["开启临时对话", "Temporary chat"]
+    },
+    "promptEdit": {
+      "controlType": "Edit",
+      "classContains": ["ql-editor"],
+      "blankClass": "ql-blank",
+      "nameContains": ["为 Gemini 输入提示", "Enter a prompt"]
+    },
+    "sendButton": {
+      "controlType": "Button",
+      "nameExact": ["发送", "Send", "Send message"]
+    },
+    "stopButton": {
+      "controlType": "Button",
+      "nameContains": ["停止回答", "Stop response", "Stop generating", "Stop"]
+    }
+  },
+  "confirmation": {
+    "allowButton": {
+      "controlType": "Button",
+      "nameExact": ["运行", "允许", "允许一次", "确认", "Run", "Allow", "Allow once", "Approve"]
+    }
+  },
+  "reply": {
+    "responseContainer": {
+      "controlType": "Group",
+      "automationIdPrefix": "model-response-message-content",
+      "classContains": ["markdown-main-panel"]
+    },
+    "codeBlockContainer": {
+      "controlType": "Group",
+      "classContains": ["code-block"]
+    },
+    "codeContentContainer": {
+      "controlType": "Group",
+      "classContains": ["code-container"],
+      "languageClassPrefix": "language-"
+    },
+    "copyReplyButton": {
+      "controlType": "Button",
+      "nameExact": ["复制", "Copy"]
+    }
+  }
+}

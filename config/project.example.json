@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "name": "my-project",
+  "mount_path": ".",
+  "handoff_dir": ".geminidock/handoff",
+  "mode": "task",
+  "model": "carbon_max",
+  "notes": "Optional project context and collaboration conventions for Gemini Task Mode."
+}

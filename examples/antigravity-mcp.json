@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "geminidock-win": {
+      "command": "node",
+      "args": ["<PATH_TO_GEMINIDOCK_WIN>/dist/index.js"]
+    },
+    "geminidock-colab": {
+      "command": "node",
+      "args": ["<PATH_TO_GEMINIDOCK_WIN>/dist/colab-bridge.js"]
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "geminidock-win": {
+      "command": "node",
+      "args": ["<PATH_TO_GEMINIDOCK_WIN>/dist/index.js"]
+    }
+  }
+}
