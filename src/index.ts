@@ -99,7 +99,14 @@ async function main(): Promise<void> {
         .enum(["default", "manual", "auto"])
         .optional()
         .describe("Optional permission mode for providers that support it (e.g. Kimi Work)."),
-      new_chat: z.boolean().optional().describe("Start a fresh conversation/task."),
+      new_chat: z.boolean().optional().describe("Start a fresh conversation/task immediately."),
+      max_tasks_per_conversation: z
+        .number()
+        .int()
+        .min(1)
+        .max(20)
+        .optional()
+        .describe("Max tasks to run in one conversation before auto-rotating to a fresh dialog (default 3; recommended 2-3)."),
       output_file: z.string().optional().describe("Optional relative path inside workspace for the Handoff result file."),
       auto_confirm: z.boolean().optional().describe("Provider-specific tool confirmation setting."),
       auto_restart_if_no_a11y: z
@@ -124,6 +131,7 @@ async function main(): Promise<void> {
             model: z.string().optional(),
             permission_mode: z.enum(["default", "manual", "auto"]).optional(),
             new_chat: z.boolean().optional(),
+            max_tasks_per_conversation: z.number().int().min(1).max(20).optional(),
             output_file: z.string().optional(),
             auto_confirm: z.boolean().optional(),
             auto_restart_if_no_a11y: z.boolean().optional(),
@@ -247,6 +255,13 @@ async function main(): Promise<void> {
       workspace: z.string().min(1).describe("Absolute path to the project workspace (or any subdirectory)."),
       model: z.string().optional().describe("Optional model profile override."),
       new_chat: z.boolean().optional().describe("Force a brand new conversation instead of reusing an idle project pool slot."),
+      max_tasks_per_conversation: z
+        .number()
+        .int()
+        .min(1)
+        .max(20)
+        .optional()
+        .describe("Max tasks per conversation slot before auto-rotating to a fresh dialog (default 3; recommended 2-3)."),
       use_manifest: z.boolean().optional().describe("Instruct Gemini Task Mode to edit files directly and write a DONE-terminated delivery manifest."),
       output_file: z.string().optional().describe("Relative path inside project root for the delivery manifest (implies use_manifest=true)."),
       background: z.boolean().optional().describe("If true, return task_id immediately after 2.5s health probe without blocking."),

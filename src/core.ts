@@ -22,6 +22,7 @@ export interface AskArgs {
   wait_seconds?: number;
   allow_overwrite_draft?: boolean;
   auto_confirm?: boolean;
+  max_tasks_per_conversation?: number;
 }
 
 export interface FollowupArgs {
@@ -35,6 +36,7 @@ export interface FollowupArgs {
   wait_seconds?: number;
   allow_overwrite_draft?: boolean;
   auto_confirm?: boolean;
+  max_tasks_per_conversation?: number;
 }
 
 export interface AskResult {
@@ -53,6 +55,8 @@ export interface AskResult {
   auto_confirmations: number;
   auto_continues: number;
   reused_pool_slot: boolean;
+  slot_task_count?: number;
+  max_tasks_per_conversation?: number;
 }
 
 export interface GeminiDockCore {
@@ -204,11 +208,13 @@ export class LocalCore implements GeminiDockCore {
     const slots = this.store.getPoolSlots(filterMount);
     return {
       state_dir: this.store.stateDir,
+      max_tasks_per_slot: this.store.maxTasksPerSlot,
       health: this.store.getHealth(),
       total: slots.length,
       idle: slots.filter((s) => s.status === "idle").length,
       leased: slots.filter((s) => s.status === "leased").length,
       dirty: slots.filter((s) => s.status === "dirty").length,
+      retired: slots.filter((s) => s.status === "retired").length,
       slots,
     };
   }
@@ -252,6 +258,7 @@ export class LocalCore implements GeminiDockCore {
             mount_path: project.resolvedMountPath,
             project_name: project.name,
             status: "idle",
+            task_count: 0,
           });
           created.push(slot);
         }
@@ -328,12 +335,13 @@ export class LocalCore implements GeminiDockCore {
           manifestPath = resolveManifestPath(project, id, args.output_file);
         }
 
-        // 1. Conversation selection / pool leasing / new_chat
+        // 1. Conversation selection / pool leasing / auto-rotation after max_tasks_per_conversation
+        const maxTasksPerConv = args.max_tasks_per_conversation ?? this.store.maxTasksPerSlot;
         let reusedPoolSlot = false;
         if (args.explicitConvId) {
           await this.bridge.call("select_conversation", { conv_id: args.explicitConvId });
         } else if (!args.new_chat) {
-          leasedSlot = this.store.acquireSlot(project.resolvedMountPath, id);
+          leasedSlot = this.store.acquireSlot(project.resolvedMountPath, id, maxTasksPerConv);
           if (leasedSlot) {
             try {
               await this.bridge.call("select_conversation", { conv_id: leasedSlot.conv_id });
@@ -341,7 +349,7 @@ export class LocalCore implements GeminiDockCore {
               reusedPoolSlot = true;
             } catch {
               // Stale sidebar link: mark dirty and fall back to fresh chat
-              this.store.releaseSlot(leasedSlot.conv_id, "dirty");
+              this.store.releaseSlot(leasedSlot.conv_id, "dirty", maxTasksPerConv);
               leasedSlot = null;
             }
           }
@@ -440,14 +448,18 @@ export class LocalCore implements GeminiDockCore {
           }
         }
 
-        // Register newly created conversation into pool for future reuse
+        // Register newly created conversation into pool for future reuse (up to max_tasks_per_conversation)
+        let finalTaskCount = leasedSlot?.task_count ?? 1;
         if (activeConvId && !leasedSlot) {
-          this.store.registerSlot({
+          const reg = this.store.registerSlot({
             conv_id: activeConvId,
             mount_path: project.resolvedMountPath,
             project_name: project.name,
             status: "idle",
+            task_count: 1,
+            max_tasks_override: maxTasksPerConv,
           });
+          finalTaskCount = reg.task_count;
         }
 
         const result: AskResult = {
@@ -466,6 +478,8 @@ export class LocalCore implements GeminiDockCore {
           auto_confirmations: autoConfirmations,
           auto_continues: autoContinues,
           reused_pool_slot: reusedPoolSlot,
+          slot_task_count: finalTaskCount,
+          max_tasks_per_conversation: maxTasksPerConv,
         };
 
         this.store.recordOutcome(id, null);
@@ -509,7 +523,11 @@ export class LocalCore implements GeminiDockCore {
         throw err;
       } finally {
         if (leasedSlot) {
-          this.store.releaseSlot(leasedSlot.conv_id, slotFinalStatus);
+          this.store.releaseSlot(
+            leasedSlot.conv_id,
+            slotFinalStatus,
+            args.max_tasks_per_conversation ?? this.store.maxTasksPerSlot,
+          );
         }
       }
     });

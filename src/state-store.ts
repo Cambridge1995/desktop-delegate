@@ -2,17 +2,31 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export type PoolSlotStatus = "idle" | "leased" | "dirty";
+export type PoolSlotStatus = "idle" | "leased" | "dirty" | "retired";
 
 export interface PoolSlot {
   conv_id: string;
   mount_path: string;
   project_name: string;
   status: PoolSlotStatus;
+  task_count: number;
   leased_by_task_id: string | null;
   leased_by_pid: number | null;
   created_at: string;
   last_used_at: string;
+}
+
+export function getDefaultMaxTasksPerConversation(): number {
+  const raw =
+    process.env.DELEGATE_MAX_TASKS_PER_CONVERSATION?.trim() ||
+    process.env.GEMINIDOCK_MAX_TASKS_PER_SLOT?.trim();
+  if (raw) {
+    const parsed = Number.parseInt(raw, 10);
+    if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 50) {
+      return parsed;
+    }
+  }
+  return 3;
 }
 
 export interface PersistedTask {
@@ -81,14 +95,16 @@ export class StateStore {
   private readonly healthPath: string;
   private readonly pausePath: string;
   private readonly failureStreakLimit: number;
+  public readonly maxTasksPerSlot: number;
 
-  constructor(options?: { stateDir?: string; failureStreakLimit?: number }) {
+  constructor(options?: { stateDir?: string; failureStreakLimit?: number; maxTasksPerSlot?: number }) {
     this.stateDir = options?.stateDir ?? getDefaultStateDir();
     this.poolPath = path.join(this.stateDir, "conv_pool.json");
     this.tasksDir = path.join(this.stateDir, "tasks");
     this.healthPath = path.join(this.stateDir, "health.json");
     this.pausePath = path.join(this.stateDir, "paused.json");
     this.failureStreakLimit = options?.failureStreakLimit ?? 3;
+    this.maxTasksPerSlot = Math.max(1, options?.maxTasksPerSlot ?? getDefaultMaxTasksPerConversation());
     fs.mkdirSync(this.tasksDir, { recursive: true });
   }
 
@@ -99,8 +115,12 @@ export class StateStore {
     const slots = Array.isArray(raw.slots) ? raw.slots : [];
     let mutated = false;
     for (const s of slots) {
+      if (typeof s.task_count !== "number" || !Number.isFinite(s.task_count)) {
+        s.task_count = 0;
+        mutated = true;
+      }
       if (s.status === "leased" && !isPidAlive(s.leased_by_pid)) {
-        s.status = "idle";
+        s.status = s.task_count >= this.maxTasksPerSlot ? "retired" : "idle";
         s.leased_by_task_id = null;
         s.leased_by_pid = null;
         mutated = true;
@@ -121,14 +141,28 @@ export class StateStore {
     return slots.filter((s) => normalizeMountKey(s.mount_path) === key);
   }
 
-  public acquireSlot(mountPath: string, taskId: string): PoolSlot | null {
+  public acquireSlot(mountPath: string, taskId: string, maxTasksOverride?: number): PoolSlot | null {
     const slots = this.loadSlots();
     const key = normalizeMountKey(mountPath);
+    const limit = Math.max(1, maxTasksOverride ?? this.maxTasksPerSlot);
+    let mutated = false;
+
+    for (const s of slots) {
+      if (s.status === "idle" && normalizeMountKey(s.mount_path) === key && (s.task_count ?? 0) >= limit) {
+        s.status = "retired";
+        mutated = true;
+      }
+    }
+
     const candidate = slots.find(
-      (s) => s.status === "idle" && normalizeMountKey(s.mount_path) === key,
+      (s) => s.status === "idle" && normalizeMountKey(s.mount_path) === key && (s.task_count ?? 0) < limit,
     );
-    if (!candidate) return null;
+    if (!candidate) {
+      if (mutated) this.saveSlots(slots);
+      return null;
+    }
     candidate.status = "leased";
+    candidate.task_count = (candidate.task_count ?? 0) + 1;
     candidate.leased_by_task_id = taskId;
     candidate.leased_by_pid = process.pid;
     candidate.last_used_at = new Date().toISOString();
@@ -141,15 +175,23 @@ export class StateStore {
     mount_path: string;
     project_name: string;
     status?: PoolSlotStatus;
+    task_count?: number;
+    max_tasks_override?: number;
     leased_by_task_id?: string | null;
   }): PoolSlot {
     const slots = this.loadSlots();
     const now = new Date().toISOString();
+    const limit = Math.max(1, input.max_tasks_override ?? this.maxTasksPerSlot);
     const existing = slots.find((s) => s.conv_id === input.conv_id);
     if (existing) {
       existing.mount_path = path.win32.resolve(input.mount_path);
       existing.project_name = input.project_name;
-      existing.status = input.status ?? "idle";
+      if (typeof input.task_count === "number") {
+        existing.task_count = input.task_count;
+      }
+      const requestedStatus = input.status ?? "idle";
+      existing.status =
+        requestedStatus === "idle" && (existing.task_count ?? 0) >= limit ? "retired" : requestedStatus;
       existing.leased_by_task_id = input.leased_by_task_id ?? null;
       existing.leased_by_pid = existing.status === "leased" ? process.pid : null;
       existing.last_used_at = now;
@@ -157,13 +199,19 @@ export class StateStore {
       return { ...existing };
     }
 
+    const initialCount = input.task_count ?? 0;
+    const requestedStatus = input.status ?? "idle";
+    const resolvedStatus: PoolSlotStatus =
+      requestedStatus === "idle" && initialCount >= limit ? "retired" : requestedStatus;
+
     const slot: PoolSlot = {
       conv_id: input.conv_id,
       mount_path: path.win32.resolve(input.mount_path),
       project_name: input.project_name,
-      status: input.status ?? "idle",
+      status: resolvedStatus,
+      task_count: initialCount,
       leased_by_task_id: input.leased_by_task_id ?? null,
-      leased_by_pid: (input.status ?? "idle") === "leased" ? process.pid : null,
+      leased_by_pid: resolvedStatus === "leased" ? process.pid : null,
       created_at: now,
       last_used_at: now,
     };
@@ -172,11 +220,16 @@ export class StateStore {
     return { ...slot };
   }
 
-  public releaseSlot(convId: string, finalStatus: "idle" | "dirty" = "idle"): void {
+  public releaseSlot(
+    convId: string,
+    finalStatus: "idle" | "dirty" | "retired" = "idle",
+    maxTasksOverride?: number,
+  ): void {
     const slots = this.loadSlots();
     const target = slots.find((s) => s.conv_id === convId);
     if (!target) return;
-    target.status = finalStatus;
+    const limit = Math.max(1, maxTasksOverride ?? this.maxTasksPerSlot);
+    target.status = finalStatus === "idle" && (target.task_count ?? 0) >= limit ? "retired" : finalStatus;
     target.leased_by_task_id = null;
     target.leased_by_pid = null;
     target.last_used_at = new Date().toISOString();

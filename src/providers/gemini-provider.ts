@@ -87,6 +87,7 @@ export class GeminiDesktopProvider implements DesktopProvider {
         background: req.background ?? true,
         wait_seconds: req.wait_seconds,
         auto_confirm: req.auto_confirm,
+        max_tasks_per_conversation: req.max_tasks_per_conversation,
       });
     });
 

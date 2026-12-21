@@ -1,7 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { KimiDesktopProvider } from "../dist/providers/kimi-provider.js";
 import { DelegateOrchestrator } from "../dist/providers/registry.js";
 import { GlobalUiMutex } from "../dist/providers/ui-mutex.js";
+import { StateStore } from "../dist/state-store.js";
 
 function createMockProvider(id, options = {}) {
   const tasks = new Map();
@@ -161,4 +166,100 @@ test("DelegateOrchestrator surfaces needs_approval without auto-approving", asyn
   assert.equal(waited.all_completed, false);
   assert.equal(waited.any_needs_approval, true);
   assert.equal(waited.results[0].task.state, "needs_approval");
+});
+
+test("Gemini StateStore auto-retires conversation slot after maxTasksPerSlot (2-3 tasks)", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dd-rotate-gemini-"));
+  try {
+    const store = new StateStore({ stateDir: tmpDir, maxTasksPerSlot: 2 });
+    const mount = path.join(tmpDir, "proj");
+    // New conversation completed task 1 -> registered with task_count = 1
+    const reg = store.registerSlot({
+      conv_id: "conv-1",
+      mount_path: mount,
+      project_name: "proj",
+      status: "idle",
+      task_count: 1,
+    });
+    assert.equal(reg.status, "idle");
+    assert.equal(reg.task_count, 1);
+
+    // Task 2 reuses conv-1 -> task_count becomes 2
+    const slot2 = store.acquireSlot(mount, "t2");
+    assert.ok(slot2);
+    assert.equal(slot2.conv_id, "conv-1");
+    assert.equal(slot2.task_count, 2);
+
+    // Releasing after task 2 auto-retires conv-1 because task_count (2) >= maxTasksPerSlot (2)
+    store.releaseSlot("conv-1", "idle");
+    const slotsAfter = store.getPoolSlots(mount);
+    assert.equal(slotsAfter[0].status, "retired");
+
+    // Task 3 gets null -> LocalCore will automatically invoke new_chat!
+    const slot3 = store.acquireSlot(mount, "t3");
+    assert.equal(slot3, null);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("KimiDesktopProvider auto-rotates to a fresh dialog after maxTasksPerConversation", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dd-rotate-kimi-"));
+  const wsDir = path.join(tmpDir, "workspace");
+  fs.mkdirSync(wsDir, { recursive: true });
+
+  const calls = [];
+  let convSeq = 0;
+  const mockWorker = {
+    async call(action, payload) {
+      calls.push({ action, payload });
+      if (action === "ensure_ready") {
+        return { running: true, a11yEnabled: true, inWorkMode: true, isGenerating: false, needsApproval: false, approvalButtons: [], conversationTitle: "", permissionMode: "默认" };
+      }
+      if (action === "dispatch_task") {
+        convSeq++;
+        return { dispatched: true, workspace: wsDir, conversationTitle: `ws Conv #${convSeq}` };
+      }
+      if (action === "followup_task") {
+        return { dispatched: true, conversationTitle: payload.conversationTitle };
+      }
+      return { running: true, a11yEnabled: true, inWorkMode: true, isGenerating: false, needsApproval: false, approvalButtons: [], conversationTitle: `ws Conv #${convSeq}`, permissionMode: "默认" };
+    },
+    dispose() {},
+  };
+
+  try {
+    const provider = new KimiDesktopProvider({
+      uiMutex: new GlobalUiMutex(),
+      worker: mockWorker,
+      maxTasksPerConversation: 2,
+      stateDir: tmpDir,
+    });
+
+    // Task 1: brand new dialog (taskCount = 1)
+    const t1 = await provider.dispatch({ provider: "kimi", workspace: wsDir, prompt: "task 1" });
+    assert.equal(t1.conversation_task_count, 1);
+    assert.equal(t1.conversation_title, "ws Conv #1");
+    fs.writeFileSync(t1.result_file, "r1", "utf8");
+    fs.writeFileSync(t1.done_file, "", "utf8");
+
+    // Task 2: reuses Conv #1 (taskCount = 2, no rotation)
+    const t2 = await provider.dispatch({ provider: "kimi", workspace: wsDir, prompt: "task 2" });
+    assert.equal(t2.conversation_task_count, 2);
+    assert.equal(t2.rotated_new_chat, false);
+    assert.equal(t2.conversation_title, "ws Conv #1");
+    fs.writeFileSync(t2.result_file, "r2", "utf8");
+    fs.writeFileSync(t2.done_file, "", "utf8");
+
+    // Task 3: hits limit (2) -> auto-rotates to fresh Conv #2 (taskCount = 1, rotated_new_chat = true)
+    const t3 = await provider.dispatch({ provider: "kimi", workspace: wsDir, prompt: "task 3" });
+    assert.equal(t3.conversation_task_count, 1);
+    assert.equal(t3.rotated_new_chat, true);
+    assert.equal(t3.conversation_title, "ws Conv #2");
+
+    const uiActions = calls.filter((c) => c.action === "dispatch_task" || c.action === "followup_task").map((c) => c.action);
+    assert.deepEqual(uiActions, ["dispatch_task", "followup_task", "dispatch_task"]);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

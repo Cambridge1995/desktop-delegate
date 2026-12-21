@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { getDefaultMaxTasksPerConversation, getDefaultStateDir } from "../state-store.js";
 import {
   KimiWorkerClient,
   type KimiDispatchResponse,
@@ -24,6 +25,14 @@ interface KimiQueueEntry {
   promptText: string;
   permissionMode: string;
   autoRestartIfNoA11y: boolean;
+  forceNewChat: boolean;
+  maxTasksPerConversation: number;
+}
+
+interface KimiWorkspaceConvState {
+  conversationTitle: string;
+  taskCount: number;
+  updatedAt: string;
 }
 
 export interface KimiWorkerLike {
@@ -51,12 +60,64 @@ export class KimiDesktopProvider implements DesktopProvider {
   private readonly uiMutex: GlobalUiMutex;
   private readonly tasks = new Map<string, DelegateTaskRecord>();
   private readonly queue: KimiQueueEntry[] = [];
+  private readonly maxTasksPerConversation: number;
+  private readonly rotationStatePath: string;
+  private workspaceConvs = new Map<string, KimiWorkspaceConvState>();
   private activeTaskId: string | null = null;
   private pumping = false;
 
-  constructor(options: { uiMutex: GlobalUiMutex; worker?: KimiWorkerLike }) {
+  constructor(options: {
+    uiMutex: GlobalUiMutex;
+    worker?: KimiWorkerLike;
+    maxTasksPerConversation?: number;
+    stateDir?: string;
+  }) {
     this.uiMutex = options.uiMutex;
     this.worker = options.worker ?? new KimiWorkerClient();
+    this.maxTasksPerConversation = Math.max(
+      1,
+      options.maxTasksPerConversation ?? getDefaultMaxTasksPerConversation()
+    );
+    const stateDir = options.stateDir ?? getDefaultStateDir();
+    this.rotationStatePath = path.join(stateDir, "kimi_conv_rotation.json");
+    this.loadRotationState();
+  }
+
+  private normalizeWorkspaceKey(workspace: string): string {
+    return path.win32.resolve(workspace).replace(/[\\/]+$/, "").toLowerCase();
+  }
+
+  private loadRotationState(): void {
+    try {
+      if (!fs.existsSync(this.rotationStatePath)) return;
+      const raw = JSON.parse(fs.readFileSync(this.rotationStatePath, "utf8")) as {
+        workspaces?: Record<string, KimiWorkspaceConvState>;
+      };
+      if (raw.workspaces) {
+        for (const [k, v] of Object.entries(raw.workspaces)) {
+          this.workspaceConvs.set(k, v);
+        }
+      }
+    } catch {
+      // Ignore corrupt state file
+    }
+  }
+
+  private saveRotationState(): void {
+    try {
+      fs.mkdirSync(path.dirname(this.rotationStatePath), { recursive: true });
+      const obj: Record<string, KimiWorkspaceConvState> = {};
+      for (const [k, v] of this.workspaceConvs.entries()) {
+        obj[k] = v;
+      }
+      fs.writeFileSync(
+        this.rotationStatePath,
+        JSON.stringify({ version: 1, workspaces: obj }, null, 2) + "\n",
+        "utf8"
+      );
+    } catch {
+      // Best-effort persistence
+    }
   }
 
   public ownsTask(taskId: string): boolean {
@@ -118,6 +179,11 @@ export class KimiDesktopProvider implements DesktopProvider {
       promptText: fullPrompt,
       permissionMode: req.permission_mode ?? "",
       autoRestartIfNoA11y: req.auto_restart_if_no_a11y ?? false,
+      forceNewChat: Boolean(req.new_chat),
+      maxTasksPerConversation: Math.max(
+        1,
+        req.max_tasks_per_conversation ?? this.maxTasksPerConversation
+      ),
     });
 
     await this.pumpQueue();
@@ -158,6 +224,8 @@ export class KimiDesktopProvider implements DesktopProvider {
       promptText: fullPrompt,
       permissionMode: "",
       autoRestartIfNoA11y: false,
+      forceNewChat: false,
+      maxTasksPerConversation: this.maxTasksPerConversation,
     });
 
     await this.pumpQueue();
@@ -212,14 +280,44 @@ export class KimiDesktopProvider implements DesktopProvider {
               conversationTitle: record.conversation_title ?? "",
             });
           } else {
-            const res = await this.worker.call<KimiDispatchResponse>("dispatch_task", {
-              workspace: record.workspace,
-              prompt: next.promptText,
-              permissionMode: next.permissionMode,
-              newTask: true,
-            });
-            if (res.conversationTitle) {
-              record.conversation_title = res.conversationTitle;
+            const wsKey = this.normalizeWorkspaceKey(record.workspace);
+            const prevConv = this.workspaceConvs.get(wsKey);
+            const reachedLimit = Boolean(
+              prevConv && prevConv.taskCount >= next.maxTasksPerConversation
+            );
+            const canReuse = Boolean(
+              !next.forceNewChat && prevConv && prevConv.conversationTitle && !reachedLimit
+            );
+
+            if (canReuse && prevConv) {
+              const isolatedPrompt = `[独立新任务：请忽略本对话此前历史消息，仅执行下方当前任务]\n\n${next.promptText}`;
+              await this.worker.call("followup_task", {
+                prompt: isolatedPrompt,
+                conversationTitle: prevConv.conversationTitle,
+              });
+              prevConv.taskCount += 1;
+              prevConv.updatedAt = new Date().toISOString();
+              this.saveRotationState();
+              record.conversation_title = prevConv.conversationTitle;
+              record.conversation_task_count = prevConv.taskCount;
+              record.rotated_new_chat = false;
+            } else {
+              const res = await this.worker.call<KimiDispatchResponse>("dispatch_task", {
+                workspace: record.workspace,
+                prompt: next.promptText,
+                permissionMode: next.permissionMode,
+                newTask: true,
+              });
+              const newTitle = res.conversationTitle || "";
+              record.conversation_title = newTitle;
+              record.conversation_task_count = 1;
+              record.rotated_new_chat = Boolean(reachedLimit || next.forceNewChat);
+              this.workspaceConvs.set(wsKey, {
+                conversationTitle: newTitle,
+                taskCount: 1,
+                updatedAt: new Date().toISOString(),
+              });
+              this.saveRotationState();
             }
           }
         });
@@ -244,6 +342,12 @@ export class KimiDesktopProvider implements DesktopProvider {
       if (active) {
         if (kimi.conversationTitle && !active.conversation_title) {
           active.conversation_title = kimi.conversationTitle;
+          const wsKey = this.normalizeWorkspaceKey(active.workspace);
+          const convState = this.workspaceConvs.get(wsKey);
+          if (convState && !convState.conversationTitle) {
+            convState.conversationTitle = kimi.conversationTitle;
+            this.saveRotationState();
+          }
         }
         if (active.done_file && fs.existsSync(active.done_file)) {
           active.state = "completed";

@@ -42,6 +42,8 @@ export interface DelegateDispatchRequest {
   auto_restart_if_no_a11y?: boolean;
   background?: boolean;
   wait_seconds?: number;
+  /** Max tasks per conversation before auto-rotating to a fresh dialog (default 3) */
+  max_tasks_per_conversation?: number;
 }
 
 export interface DelegateFollowupRequest {
@@ -60,6 +62,8 @@ export interface DelegateTaskRecord {
   round: number;
   conversation_id?: string | null;
   conversation_title?: string;
+  conversation_task_count?: number;
+  rotated_new_chat?: boolean;
   result_file?: string | null;
   done_file?: string | null;
   created_at: string;
