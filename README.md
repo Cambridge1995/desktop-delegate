@@ -1,7 +1,7 @@
 # GeminiDock-Win
 
 [![Windows CI](https://github.com/Cambridge1995/geminidock-win/actions/workflows/ci.yml/badge.svg)](https://github.com/Cambridge1995/geminidock-win/actions/workflows/ci.yml)
-[![License: MIT-NC](https://img.shields.io/badge/License-MIT--NC-blue.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0%20(No%20Claude)-red.svg)](LICENSE)
 
 **把 Windows 官方 Gemini 桌面端（Task Mode + Carbon）封装为后台静默、多项目隔离的标准 MCP Server 与 CLI 子代理。**
 
@@ -141,4 +141,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup-colab.ps1 -Hea
 
 - 本项目仅调用官方公开的辅助功能启动参数（`--force-renderer-accessibility`）与 Windows 原生 UI Automation API，**绝不修改客户端二进制、绝不绕过安全机制、绝不窃取或代理账号凭据**。
 - 仅用于个人合法登录的桌面端正常使用额度；前端 UI 改版可能导致选择器暂时失效，使用风险由使用者自行承担。
-- 开源协议：**[MIT-NC License（非商业许可，Non-Commercial Only）](LICENSE)**，仅限非商业用途免费使用、修改与分发；商业使用需先获得版权持有人书面授权。
+- 许可协议：**[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)**（`LicenseRef-MITNC-1.0`）——除 Anthropic, PBC 及其关联/控股实体、爬虫与训练/评测管线外，其余所有个人与企业均享有完整 MIT 许可（可自由使用、修改、分发与商用）。
