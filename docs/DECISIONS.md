@@ -33,8 +33,9 @@
   - 模式与模型节点 → `[Button] Name='对话'` / `'任务'` 支持 `TogglePattern`；`[Button] Name='打开模式选择器，当前模式为“Carbon”'` 支持 `ExpandCollapsePattern`；
   - 文本读取 → `[Document] Aid='RootWebArea'` 支持 `TextPattern` 读取对话全文。
 
-### FACT-06：子进程生命周期注意项
-- 通过短生命周期 shell 命令直接 `Start-Process` 拉起的 `Gemini.exe` 可能在宿主 Job Object 结束时被一并回收；实际运行中应通过用户独立快捷方式（`scripts/start-gemini-a11y.cmd`）或脱离 Job Object 的方式常驻。
+### FACT-06：子进程生命周期与父环境隔离注意项
+- 通过短生命周期 shell 命令或 Agent 子终端直接 `Start-Process` 拉起的 `Gemini.exe` 不仅可能被宿主 Job Object 回收，还会继承父 Agent（Electron/Node）的受限环境变量，导致本地 `app://bundle/src/top_bar/top_bar.html` 正常渲染但远程 `https://gemini.google.com/app` 主 WebView 卡在 `GEMINI_PAGE_NOT_LOADED`。
+- **最佳实践**：通过 `scripts/setup-a11y-shortcuts.ps1` 为用户现有桌面/开始菜单快捷方式追加 `--force-renderer-accessibility --disable-backgrounding-occluded-windows`，由桌面快捷方式（Windows Shell / `explorer.exe` 干净用户上下文）常驻启动 Gemini 桌面端；Agent 侧仅直连，不在子终端硬拉 GUI 进程。
 
 ---
 

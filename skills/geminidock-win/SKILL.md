@@ -7,6 +7,10 @@ description: Dispatch independent coding, refactoring, testing, or repo-wide ana
 
 Use `geminidock-win` MCP tools (`gemini_ask`, `gemini_followup`, `gemini_wait`, `gemini_status`, `gemini_pool_status`, `gemini_pool_prepare`) to delegate heavy local codebase work to official Gemini Windows Desktop in Task Mode.
 
+## Startup & Launching Rule
+- **Do NOT spawn `Gemini.exe` directly from an Agent sub-shell** (`Start-Process` / `child_process`): Electron inherits the parent Agent's shell environment and Job Object, which causes `GEMINI_PAGE_NOT_LOADED` (top bar loads, main `gemini.google.com` WebView stalls).
+- Always let the user launch Gemini Desktop via their patched Desktop/Start Menu shortcut (already configured with `--force-renderer-accessibility --disable-backgrounding-occluded-windows`), or delegate via `explorer.exe` to the shortcut if needed.
+
 ## Collaboration & Delivery Manifest Contract
 
 1. **Always pass `workspace`**: `geminidock-win` walks upwards from `workspace` to find `.geminidock/project.json` and mounts the resolved project root into Task Mode automatically.
