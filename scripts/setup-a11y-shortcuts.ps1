@@ -4,7 +4,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$flag = "--force-renderer-accessibility"
+$flags = @("--force-renderer-accessibility", "--disable-backgrounding-occluded-windows")
 
 $desktopDir = [Environment]::GetFolderPath("Desktop")
 $startMenuPrograms = [Environment]::GetFolderPath("Programs")
@@ -55,15 +55,20 @@ $patched = 0
 foreach ($lnk in $geminiShortcuts) {
     $sc = $wsh.CreateShortcut($lnk)
     $curArgs = if ($sc.Arguments) { $sc.Arguments.Trim() } else { "" }
-    if ($curArgs -like "*$flag*") {
-        Write-Host "[a11y-shortcuts] Shortcut already has ${flag}: $lnk"
+    $missing = @()
+    foreach ($f in $flags) {
+        if ($curArgs -notlike "*$f*") { $missing += $f }
+    }
+    if ($missing.Count -eq 0) {
+        Write-Host "[a11y-shortcuts] Shortcut already has all flags: $lnk"
         continue
     }
-    Write-Host "[a11y-shortcuts] Appending $flag to shortcut: $lnk"
+    $addStr = ($missing -join " ")
+    Write-Host "[a11y-shortcuts] Appending '$addStr' to shortcut: $lnk"
     if (-not $DryRun) {
         $bak = "$lnk.geminidock.bak"
         if (-not (Test-Path $bak)) { Copy-Item -Force $lnk $bak }
-        $sc.Arguments = if ($curArgs) { "$curArgs $flag" } else { $flag }
+        $sc.Arguments = if ($curArgs) { "$curArgs $addStr" } else { $addStr }
         $sc.Save()
     }
     $patched++

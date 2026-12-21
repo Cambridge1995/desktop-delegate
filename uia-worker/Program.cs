@@ -98,6 +98,28 @@ namespace GeminiDock.UiaWorker
         [DllImport("user32.dll")]
         static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
 
+        [DllImport("user32.dll")]
+        static extern bool EnumChildWindows(IntPtr hParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
+        static void WakeOccludedRenderers(IntPtr mainHwnd)
+        {
+            EnumChildWindows(mainHwnd, (ch, l) =>
+            {
+                var cls = new StringBuilder(128);
+                GetClassName(ch, cls, cls.Capacity);
+                if (cls.ToString() == "Chrome_RenderWidgetHostHWND")
+                {
+                    IntPtr res;
+                    // WM_GETOBJECT (0x003D) with OBJID_CLIENT (-4) nudges occluded Chromium renderer to expose UIA tree without stealing focus
+                    SendMessageTimeout(ch, 0x003D, IntPtr.Zero, new IntPtr(-4), 2, 500, out res);
+                }
+                return true;
+            }, IntPtr.Zero);
+        }
+
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
         static SelectorsConfig Cfg;
         static string LastMountedExactPath = null;
@@ -419,34 +441,44 @@ namespace GeminiDock.UiaWorker
                 return null;
             }
 
-            var docs = win.FindAll(TreeScope.Descendants,
-                new PropertyCondition(AutomationElement.AutomationIdProperty, Cfg.RootWebAreaAutomationId));
             AutomationElement doc = null;
             bool sawTopBarOnly = false;
-            foreach (AutomationElement candidate in docs)
+            for (int attempt = 0; attempt < 2; attempt++)
             {
-                string url = "";
-                try
+                var docs = win.FindAll(TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.AutomationIdProperty, Cfg.RootWebAreaAutomationId));
+                sawTopBarOnly = false;
+                foreach (AutomationElement candidate in docs)
                 {
-                    object vp;
-                    if (candidate.TryGetCurrentPattern(ValuePattern.Pattern, out vp))
+                    string url = "";
+                    try
                     {
-                        url = ((ValuePattern)vp).Current.Value ?? "";
+                        object vp;
+                        if (candidate.TryGetCurrentPattern(ValuePattern.Pattern, out vp))
+                        {
+                            url = ((ValuePattern)vp).Current.Value ?? "";
+                        }
                     }
-                }
-                catch { }
+                    catch { }
 
-                if (url.IndexOf("gemini.google.com", StringComparison.OrdinalIgnoreCase) >= 0)
-                {
-                    doc = candidate;
-                    break;
+                    if (url.IndexOf("gemini.google.com", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        doc = candidate;
+                        break;
+                    }
+                    if (url.StartsWith("app://bundle/", StringComparison.OrdinalIgnoreCase))
+                    {
+                        sawTopBarOnly = true;
+                        continue;
+                    }
+                    if (doc == null) doc = candidate;
                 }
-                if (url.StartsWith("app://bundle/", StringComparison.OrdinalIgnoreCase))
+                if (doc != null) break;
+                if (attempt == 0)
                 {
-                    sawTopBarOnly = true;
-                    continue;
+                    WakeOccludedRenderers(foundHwnd);
+                    Thread.Sleep(400);
                 }
-                if (doc == null) doc = candidate;
             }
 
             if (doc == null)

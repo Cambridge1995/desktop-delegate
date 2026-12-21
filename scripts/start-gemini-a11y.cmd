@@ -3,8 +3,8 @@ setlocal enabledelayedexpansion
 
 if defined GEMINIDOCK_GEMINI_EXE (
     if exist "%GEMINIDOCK_GEMINI_EXE%" (
-        echo [geminidock-win] Launching override: "%GEMINIDOCK_GEMINI_EXE%" --force-renderer-accessibility
-        start "" "%GEMINIDOCK_GEMINI_EXE%" --force-renderer-accessibility
+        echo [geminidock-win] Launching override: "%GEMINIDOCK_GEMINI_EXE%" --force-renderer-accessibility --disable-backgrounding-occluded-windows
+        start "" "%GEMINIDOCK_GEMINI_EXE%" --force-renderer-accessibility --disable-backgrounding-occluded-windows
         exit /b 0
     )
 )
@@ -22,6 +22,6 @@ if not defined LATEST_EXE (
     exit /b 1
 )
 
-echo [geminidock-win] Launching "%LATEST_EXE%" --force-renderer-accessibility
-start "" "%LATEST_EXE%" --force-renderer-accessibility
+echo [geminidock-win] Launching "%LATEST_EXE%" --force-renderer-accessibility --disable-backgrounding-occluded-windows
+start "" "%LATEST_EXE%" --force-renderer-accessibility --disable-backgrounding-occluded-windows
 exit /b 0
