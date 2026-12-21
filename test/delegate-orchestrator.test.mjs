@@ -263,3 +263,30 @@ test("KimiDesktopProvider auto-rotates to a fresh dialog after maxTasksPerConver
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("StateStore supports arbitrary large limits (e.g. 50) and 0 for unlimited", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dd-rotate-unlim-"));
+  try {
+    const store = new StateStore({ stateDir: tmpDir, maxTasksPerSlot: 0 });
+    const mount = path.join(tmpDir, "proj");
+    store.registerSlot({
+      conv_id: "conv-unlim",
+      mount_path: mount,
+      project_name: "proj",
+      status: "idle",
+      task_count: 100,
+    });
+    const leased = store.acquireSlot(mount, "t101");
+    assert.ok(leased);
+    assert.equal(leased.task_count, 101);
+    store.releaseSlot("conv-unlim", "idle");
+    assert.equal(store.getPoolSlots(mount)[0].status, "idle");
+
+    // Override with large positive limit (50): 101 >= 50 retires it immediately
+    const leasedWith50 = store.acquireSlot(mount, "t102", 50);
+    assert.equal(leasedWith50, null);
+    assert.equal(store.getPoolSlots(mount)[0].status, "retired");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

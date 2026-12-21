@@ -75,7 +75,7 @@ export class KimiDesktopProvider implements DesktopProvider {
     this.uiMutex = options.uiMutex;
     this.worker = options.worker ?? new KimiWorkerClient();
     this.maxTasksPerConversation = Math.max(
-      1,
+      0,
       options.maxTasksPerConversation ?? getDefaultMaxTasksPerConversation()
     );
     const stateDir = options.stateDir ?? getDefaultStateDir();
@@ -181,7 +181,7 @@ export class KimiDesktopProvider implements DesktopProvider {
       autoRestartIfNoA11y: req.auto_restart_if_no_a11y ?? false,
       forceNewChat: Boolean(req.new_chat),
       maxTasksPerConversation: Math.max(
-        1,
+        0,
         req.max_tasks_per_conversation ?? this.maxTasksPerConversation
       ),
     });
@@ -283,7 +283,9 @@ export class KimiDesktopProvider implements DesktopProvider {
             const wsKey = this.normalizeWorkspaceKey(record.workspace);
             const prevConv = this.workspaceConvs.get(wsKey);
             const reachedLimit = Boolean(
-              prevConv && prevConv.taskCount >= next.maxTasksPerConversation
+              next.maxTasksPerConversation > 0 &&
+                prevConv &&
+                prevConv.taskCount >= next.maxTasksPerConversation
             );
             const canReuse = Boolean(
               !next.forceNewChat && prevConv && prevConv.conversationTitle && !reachedLimit

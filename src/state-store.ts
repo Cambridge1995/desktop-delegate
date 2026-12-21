@@ -20,10 +20,10 @@ export function getDefaultMaxTasksPerConversation(): number {
   const raw =
     process.env.DELEGATE_MAX_TASKS_PER_CONVERSATION?.trim() ||
     process.env.GEMINIDOCK_MAX_TASKS_PER_SLOT?.trim();
-  if (raw) {
+  if (raw !== undefined && raw !== "") {
     const parsed = Number.parseInt(raw, 10);
-    if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 50) {
-      return parsed;
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      return parsed; // 0 means unlimited (no auto-rotation)
     }
   }
   return 3;
@@ -104,7 +104,7 @@ export class StateStore {
     this.healthPath = path.join(this.stateDir, "health.json");
     this.pausePath = path.join(this.stateDir, "paused.json");
     this.failureStreakLimit = options?.failureStreakLimit ?? 3;
-    this.maxTasksPerSlot = Math.max(1, options?.maxTasksPerSlot ?? getDefaultMaxTasksPerConversation());
+    this.maxTasksPerSlot = Math.max(0, options?.maxTasksPerSlot ?? getDefaultMaxTasksPerConversation());
     fs.mkdirSync(this.tasksDir, { recursive: true });
   }
 
@@ -120,7 +120,8 @@ export class StateStore {
         mutated = true;
       }
       if (s.status === "leased" && !isPidAlive(s.leased_by_pid)) {
-        s.status = s.task_count >= this.maxTasksPerSlot ? "retired" : "idle";
+        const exhausted = this.maxTasksPerSlot > 0 && s.task_count >= this.maxTasksPerSlot;
+        s.status = exhausted ? "retired" : "idle";
         s.leased_by_task_id = null;
         s.leased_by_pid = null;
         mutated = true;
@@ -144,18 +145,23 @@ export class StateStore {
   public acquireSlot(mountPath: string, taskId: string, maxTasksOverride?: number): PoolSlot | null {
     const slots = this.loadSlots();
     const key = normalizeMountKey(mountPath);
-    const limit = Math.max(1, maxTasksOverride ?? this.maxTasksPerSlot);
+    const limit = Math.max(0, maxTasksOverride ?? this.maxTasksPerSlot);
     let mutated = false;
 
-    for (const s of slots) {
-      if (s.status === "idle" && normalizeMountKey(s.mount_path) === key && (s.task_count ?? 0) >= limit) {
-        s.status = "retired";
-        mutated = true;
+    if (limit > 0) {
+      for (const s of slots) {
+        if (s.status === "idle" && normalizeMountKey(s.mount_path) === key && (s.task_count ?? 0) >= limit) {
+          s.status = "retired";
+          mutated = true;
+        }
       }
     }
 
     const candidate = slots.find(
-      (s) => s.status === "idle" && normalizeMountKey(s.mount_path) === key && (s.task_count ?? 0) < limit,
+      (s) =>
+        s.status === "idle" &&
+        normalizeMountKey(s.mount_path) === key &&
+        (limit === 0 || (s.task_count ?? 0) < limit),
     );
     if (!candidate) {
       if (mutated) this.saveSlots(slots);
@@ -181,7 +187,7 @@ export class StateStore {
   }): PoolSlot {
     const slots = this.loadSlots();
     const now = new Date().toISOString();
-    const limit = Math.max(1, input.max_tasks_override ?? this.maxTasksPerSlot);
+    const limit = Math.max(0, input.max_tasks_override ?? this.maxTasksPerSlot);
     const existing = slots.find((s) => s.conv_id === input.conv_id);
     if (existing) {
       existing.mount_path = path.win32.resolve(input.mount_path);
@@ -191,7 +197,9 @@ export class StateStore {
       }
       const requestedStatus = input.status ?? "idle";
       existing.status =
-        requestedStatus === "idle" && (existing.task_count ?? 0) >= limit ? "retired" : requestedStatus;
+        requestedStatus === "idle" && limit > 0 && (existing.task_count ?? 0) >= limit
+          ? "retired"
+          : requestedStatus;
       existing.leased_by_task_id = input.leased_by_task_id ?? null;
       existing.leased_by_pid = existing.status === "leased" ? process.pid : null;
       existing.last_used_at = now;
@@ -202,7 +210,7 @@ export class StateStore {
     const initialCount = input.task_count ?? 0;
     const requestedStatus = input.status ?? "idle";
     const resolvedStatus: PoolSlotStatus =
-      requestedStatus === "idle" && initialCount >= limit ? "retired" : requestedStatus;
+      requestedStatus === "idle" && limit > 0 && initialCount >= limit ? "retired" : requestedStatus;
 
     const slot: PoolSlot = {
       conv_id: input.conv_id,
@@ -228,8 +236,11 @@ export class StateStore {
     const slots = this.loadSlots();
     const target = slots.find((s) => s.conv_id === convId);
     if (!target) return;
-    const limit = Math.max(1, maxTasksOverride ?? this.maxTasksPerSlot);
-    target.status = finalStatus === "idle" && (target.task_count ?? 0) >= limit ? "retired" : finalStatus;
+    const limit = Math.max(0, maxTasksOverride ?? this.maxTasksPerSlot);
+    target.status =
+      finalStatus === "idle" && limit > 0 && (target.task_count ?? 0) >= limit
+        ? "retired"
+        : finalStatus;
     target.leased_by_task_id = null;
     target.leased_by_pid = null;
     target.last_used_at = new Date().toISOString();
