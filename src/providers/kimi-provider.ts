@@ -24,9 +24,15 @@ interface KimiQueueEntry {
   isFollowup: boolean;
   promptText: string;
   permissionMode: string;
+  model: string;
   autoRestartIfNoA11y: boolean;
   forceNewChat: boolean;
   maxTasksPerConversation: number;
+}
+
+export function getDefaultKimiModel(): string {
+  const env = process.env.KIMI_DEFAULT_MODEL?.trim();
+  return env !== undefined && env !== "" ? env : "K3.2 Flash";
 }
 
 interface KimiWorkspaceConvState {
@@ -178,6 +184,7 @@ export class KimiDesktopProvider implements DesktopProvider {
       isFollowup: false,
       promptText: fullPrompt,
       permissionMode: req.permission_mode ?? "",
+      model: req.model?.trim() || getDefaultKimiModel(),
       autoRestartIfNoA11y: req.auto_restart_if_no_a11y ?? false,
       forceNewChat: Boolean(req.new_chat),
       maxTasksPerConversation: Math.max(
@@ -223,6 +230,7 @@ export class KimiDesktopProvider implements DesktopProvider {
       isFollowup: true,
       promptText: fullPrompt,
       permissionMode: "",
+      model: getDefaultKimiModel(),
       autoRestartIfNoA11y: false,
       forceNewChat: false,
       maxTasksPerConversation: this.maxTasksPerConversation,
@@ -278,6 +286,7 @@ export class KimiDesktopProvider implements DesktopProvider {
             await this.worker.call("followup_task", {
               prompt: next.promptText,
               conversationTitle: record.conversation_title ?? "",
+              model: next.model,
             });
           } else {
             const wsKey = this.normalizeWorkspaceKey(record.workspace);
@@ -296,6 +305,7 @@ export class KimiDesktopProvider implements DesktopProvider {
               await this.worker.call("followup_task", {
                 prompt: isolatedPrompt,
                 conversationTitle: prevConv.conversationTitle,
+                model: next.model,
               });
               prevConv.taskCount += 1;
               prevConv.updatedAt = new Date().toISOString();
@@ -308,6 +318,7 @@ export class KimiDesktopProvider implements DesktopProvider {
                 workspace: record.workspace,
                 prompt: next.promptText,
                 permissionMode: next.permissionMode,
+                model: next.model,
                 newTask: true,
               });
               const newTitle = res.conversationTitle || "";

@@ -67,6 +67,8 @@ namespace KimiUiaWorker
         private static readonly string[] SendNames = { "发送", "Send" };
         private static readonly string[] StopNames = { "停止", "停止生成", "Stop" };
         private static readonly string[] SelectProjectNames = { "选择项目", "Select Project" };
+        private static readonly string[] ModelPickerNames = { "选择模型", "Select Model" };
+        private static readonly string[] MoreModelsNames = { "更多模型", "More Models" };
         private static readonly string[] UseExistingFolderNames = { "使用现有文件夹", "Use existing folder", "Open folder" };
         private static readonly string[] PermissionChipNames = { "全自动", "默认", "手动批准", "Auto", "Default", "Manual" };
         private static readonly string[] ApprovalExactOrPrefix = { "允许", "批准", "同意", "确认执行", "拒绝", "始终允许", "仅本次允许", "Allow", "Approve", "Deny", "Reject" };
@@ -456,6 +458,7 @@ namespace KimiUiaWorker
             bool isGenerating = false;
             string conversationTitle = "";
             string permissionMode = "";
+            string currentModel = "";
             var approvalButtons = new List<string>();
 
             var btnCond = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button);
@@ -484,6 +487,11 @@ namespace KimiUiaWorker
                     if (cls.Contains("foot-chip-tooltip-trigger") && PermissionChipNames.Contains(n))
                     {
                         permissionMode = n;
+                    }
+
+                    if (cls.Contains("model-picker-trigger") || ModelPickerNames.Contains(n))
+                    {
+                        currentModel = ReadElementChildTexts(b);
                     }
 
                     // Safety boundary: detect permission/confirmation approval buttons without clicking them!
@@ -519,8 +527,113 @@ namespace KimiUiaWorker
                 { "needsApproval", approvalButtons.Count > 0 },
                 { "approvalButtons", approvalButtons },
                 { "conversationTitle", conversationTitle },
-                { "permissionMode", permissionMode }
+                { "permissionMode", permissionMode },
+                { "currentModel", currentModel }
             };
+        }
+
+        private static string ReadElementChildTexts(AutomationElement el)
+        {
+            var parts = new List<string>();
+            try
+            {
+                var walker = TreeWalker.RawViewWalker;
+                var c = walker.GetFirstChild(el);
+                while (c != null)
+                {
+                    try
+                    {
+                        string cn = (c.Current.Name ?? "").Trim();
+                        if (!string.IsNullOrEmpty(cn)) parts.Add(cn);
+                    }
+                    catch { }
+                    c = walker.GetNextSibling(c);
+                }
+            }
+            catch { }
+            return string.Join(" ", parts);
+        }
+
+        private static string NormalizeModelToken(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "";
+            var sb = new StringBuilder();
+            foreach (char ch in raw.ToLowerInvariant())
+            {
+                if (char.IsLetterOrDigit(ch) || ch == '.') sb.Append(ch);
+            }
+            string s = sb.ToString();
+            if (s.StartsWith("kimi")) s = s.Substring(4);
+            if (s.StartsWith("k") && s.Length > 1 && char.IsDigit(s[1])) s = s.Substring(1);
+            return s;
+        }
+
+        private static void SetModelIfRequested(AutomationElement webArea, string requestedModel)
+        {
+            if (string.IsNullOrWhiteSpace(requestedModel)) return;
+            if (string.Equals(requestedModel.Trim(), "keep", StringComparison.OrdinalIgnoreCase)) return;
+
+            string normTarget = NormalizeModelToken(requestedModel);
+            if (string.IsNullOrEmpty(normTarget)) return;
+
+            AutomationElement pickerBtn = FindButtonByNames(webArea, ModelPickerNames);
+            if (pickerBtn == null) return;
+
+            string currentText = ReadElementChildTexts(pickerBtn);
+            if (NormalizeModelToken(currentText).Contains(normTarget))
+            {
+                // Already on requested model; skip expanding menu
+                return;
+            }
+
+            object epObj;
+            if (!pickerBtn.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out epObj)) return;
+            var ep = (ExpandCollapsePattern)epObj;
+            ep.Expand();
+            Thread.Sleep(500);
+
+            if (TryClickMatchingModelOption(webArea, normTarget)) return;
+
+            AutomationElement moreBtn = FindButtonByNames(webArea, MoreModelsNames);
+            if (moreBtn != null)
+            {
+                object moreEp;
+                if (moreBtn.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out moreEp))
+                {
+                    ((ExpandCollapsePattern)moreEp).Expand();
+                    Thread.Sleep(450);
+                    if (TryClickMatchingModelOption(webArea, normTarget)) return;
+                }
+            }
+
+            try { ep.Collapse(); } catch { }
+        }
+
+        private static bool TryClickMatchingModelOption(AutomationElement webArea, string normTarget)
+        {
+            var btnCond = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button);
+            var btns = webArea.FindAll(TreeScope.Descendants, btnCond);
+            foreach (AutomationElement b in btns)
+            {
+                try
+                {
+                    string cls = b.Current.ClassName ?? "";
+                    if (!cls.Contains("model-option")) continue;
+                    string n = b.Current.Name ?? "";
+                    if (NormalizeModelToken(n).Contains(normTarget))
+                    {
+                        object ipObj;
+                        if (b.TryGetCurrentPattern(InvokePattern.Pattern, out ipObj))
+                        {
+                            ((InvokePattern)ipObj).Invoke();
+                            Thread.Sleep(350);
+                            return true;
+                        }
+                    }
+                }
+                catch { }
+            }
+            return false;
         }
 
         private static void EnsureWorkMode(AutomationElement webArea)
@@ -744,6 +857,7 @@ namespace KimiUiaWorker
             string workspace = GetStr(payload, "workspace", "");
             string prompt = GetStr(payload, "prompt", "");
             string permissionMode = GetStr(payload, "permissionMode", "");
+            string model = GetStr(payload, "model", "");
             bool newTask = GetBool(payload, "newTask", true);
 
             if (string.IsNullOrWhiteSpace(prompt))
@@ -794,6 +908,11 @@ namespace KimiUiaWorker
                     SetPermissionModeIfRequested(webArea, permissionMode);
                 }
 
+                if (!string.IsNullOrWhiteSpace(model))
+                {
+                    SetModelIfRequested(webArea, model);
+                }
+
                 PasteAndSend(webArea, prompt);
                 Thread.Sleep(1200);
 
@@ -826,6 +945,7 @@ namespace KimiUiaWorker
         {
             string prompt = GetStr(payload, "prompt", "");
             string conversationTitle = GetStr(payload, "conversationTitle", "");
+            string model = GetStr(payload, "model", "");
 
             if (string.IsNullOrWhiteSpace(prompt))
             {
@@ -870,6 +990,11 @@ namespace KimiUiaWorker
                             catch { }
                         }
                     }
+                }
+
+                if (!string.IsNullOrWhiteSpace(model))
+                {
+                    SetModelIfRequested(webArea, model);
                 }
 
                 PasteAndSend(webArea, prompt);

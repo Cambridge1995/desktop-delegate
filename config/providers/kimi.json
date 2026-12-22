@@ -6,12 +6,16 @@
     "className": "Chrome_WidgetWin_1",
     "titles": ["Kimi"]
   },
+  "defaultModel": "K3.2 Flash",
   "selectors": {
     "workTab": ["Work"],
     "newTaskButton": ["新建任务", "New Task"],
     "sendButton": ["发送", "Send"],
     "stopButton": ["停止", "停止生成", "Stop"],
     "stopButtonClassContains": "send-btn stop",
+    "modelPickerButton": ["选择模型", "Select Model"],
+    "modelOptionClass": "model-option",
+    "moreModelsButton": ["更多模型", "More Models"],
     "selectProjectButton": ["选择项目", "Select Project"],
     "useExistingFolderMenuItem": ["使用现有文件夹", "Use existing folder", "Open folder"],
     "permissionButtons": ["全自动", "默认", "手动批准", "Auto", "Default", "Manual"],
