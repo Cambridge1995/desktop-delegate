@@ -6,7 +6,7 @@
     "className": "Chrome_WidgetWin_1",
     "titles": ["Kimi"]
   },
-  "defaultModel": "K3.2 Flash",
+  "defaultModel": "",
   "selectors": {
     "workTab": ["Work"],
     "newTaskButton": ["新建任务", "New Task"],

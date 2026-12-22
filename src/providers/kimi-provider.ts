@@ -31,8 +31,7 @@ interface KimiQueueEntry {
 }
 
 export function getDefaultKimiModel(): string {
-  const env = process.env.KIMI_DEFAULT_MODEL?.trim();
-  return env !== undefined && env !== "" ? env : "K3.2 Flash";
+  return process.env.KIMI_DEFAULT_MODEL?.trim() ?? "";
 }
 
 interface KimiWorkspaceConvState {
