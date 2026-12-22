@@ -54,7 +54,11 @@ export interface HealthState {
 }
 
 export function getDefaultStateDir(): string {
-  return process.env.GEMINIDOCK_STATE_DIR?.trim() || path.join(os.homedir(), ".geminidock", "state");
+  return (
+    process.env.DELEGATE_STATE_DIR?.trim() ||
+    process.env.GEMINIDOCK_STATE_DIR?.trim() ||
+    path.join(os.homedir(), ".delegate", "state")
+  );
 }
 
 function isPidAlive(pid: number | null): boolean {

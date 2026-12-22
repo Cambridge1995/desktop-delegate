@@ -76,6 +76,7 @@ node scripts/dual-e2e-test.mjs   # 真实 Gemini + Kimi 双端并行 stdio MCP �
 ```
 
 - `DELEGATE_MAX_TASKS_PER_CONVERSATION`：可选，默认 `3`（任意正整数，设为 `0` 表示不自动轮换）。
+- `DELEGATE_STATE_DIR`：可选，默认 `~/.delegate/state/`（存放会话池、对话轮换计数与任务记录）。
 - `KIMI_DEFAULT_MODEL`：可选，默认留空（尊重 Kimi 桌面端当前手动选择的模型）。
 
 ---

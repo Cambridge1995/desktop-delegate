@@ -23,7 +23,7 @@ export function getDefaultPort(): number {
 }
 
 export function getDefaultTokenPath(): string {
-  return path.join(os.homedir(), ".geminidock", "token");
+  return path.join(os.homedir(), ".delegate", "token");
 }
 
 function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
